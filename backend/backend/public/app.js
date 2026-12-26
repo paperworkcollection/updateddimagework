@@ -3,8 +3,23 @@
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
+function readSession(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function saveSession(token) {
+  state.token = token;
+  try {
+    if (token) {
+      localStorage.setItem('pw_token',token);
+      localStorage.removeItem('pw_signed_out');
+    } else {
+      localStorage.removeItem('pw_token');
+      localStorage.setItem('pw_signed_out','1');
+    }
+  } catch { /* The server also supports restoring a valid session cookie. */ }
+}
 const state = {
-  token: localStorage.getItem('pw_token') || '',
+  token: readSession('pw_token') || '',
   user: null,
   stores: [],
   docs: [],
@@ -38,8 +53,8 @@ async function api(url, options = {}) {
   const token = state.token;
   const response = await fetch(url, { cache:'no-store', ...options, headers });
   if (token !== state.token) throw new Error('Session changed.');
-  if (response.status === 401 && token) {
-    logout(false);
+  if (response.status === 401 && (token || url === '/api/auth/me')) {
+    if (!token) showLogin(); else logout(false);
     throw new Error('Your session expired. Please sign in again.');
   }
   const type = response.headers.get('content-type') || '';
@@ -59,7 +74,10 @@ function showApp() {
   $('#appView')?.classList.remove('hidden');
 }
 function logout(showMessage = true) {
-  state.token = '';
+  saveSession('');
+  fetch('/api/auth/logout',{method:'POST',keepalive:true}).catch(() => {});
+  $('#uploadDate').value = '';
+  $('#uploadSearch').value = '';
   state.user = null;
   state.stores = [];
   state.docs = [];
@@ -70,7 +88,6 @@ function logout(showMessage = true) {
   $('#todayLabel').textContent = 'Upload one report image for today.';
   $('#dailyUploadForm').classList.remove('hidden');
   for (const form of [$('#loginForm'), $('#dailyUploadForm'), $('#otherUploadForm')]) form.reset();
-  localStorage.removeItem('pw_token');
   showLogin();
   if (showMessage) toast('Signed out.');
 }
@@ -124,8 +141,7 @@ async function login(email, password) {
     method:'POST',
     body:JSON.stringify({ email, password })
   });
-  state.token = result.token;
-  localStorage.setItem('pw_token', result.token);
+  saveSession(result.token);
   $('#loginView').classList.add('hidden');
   await restoreSession(result.user);
 }
@@ -152,7 +168,7 @@ async function loadHome() {
         d.documentDate?.slice(0,10) === localDay());
       $('#todayLabel').textContent = 'Today · ' + fmt(localDay()) + (done ? ' · Uploaded' : ' · One image required');
       $('#dailyUploadForm').classList.toggle('hidden', done);
-      $('#homeUploads').innerHTML = reportRows(docs, '', 10) || '<div class="empty-state">No uploads yet.</div>';
+      $('#homeUploads').innerHTML = reportRows(docs) || '<div class="empty-state">No uploads yet.</div>';
     } else {
       $('#homeUploads').innerHTML = docs.slice(0,10).map(fileRow).join('') || '<div class="empty-state">No uploads yet.</div>';
       $('#adminStoreCount').textContent = state.stores.length;
@@ -222,7 +238,7 @@ async function loadStoreDetail() {
       <span>${month}</span><small>${year}</small><b>Open workbook →</b>
     </button>`).join('');
   const docs = await api(`/api/documents?storeId=${encodeURIComponent(storeId)}`);
-  $('#storeUploads').innerHTML = (Array.isArray(docs) ? docs : []).map(fileRow).join('') ||
+  $('#storeUploads').innerHTML = reportRows(docs, '', '', store) ||
     '<div class="empty-state">No files uploaded for this store yet.</div>';
 }
 
@@ -360,9 +376,11 @@ function localDay(date = new Date()) {
     String(date.getDate()).padStart(2,'0')].join('-');
 }
 
-function reportRows(docs, date = '', limit = Infinity) {
-  const store = state.stores.find(s => s.id === state.user.storeId);
-  if (!store?.active || !store.createdAt) return docs.slice(0,limit).map(fileRow).join('');
+function reportRows(docs, date = '', search = '', store = state.stores.find(s => idOf(s) === state.user.storeId)) {
+  const storeId = idOf(store) || state.user.storeId;
+  const storeName = store?.name || docs[0]?.store?.name || '';
+  const query = search.trim().toLowerCase();
+  const matches = (...values) => !query || values.some(v => String(v || '').toLowerCase().includes(query));
   const byDay = new Map();
   const bucket = day => {
     if (!byDay.has(day)) byDay.set(day, {daily:[], other:[]});
@@ -370,16 +388,21 @@ function reportRows(docs, date = '', limit = Infinity) {
   };
   for (const doc of docs) {
     const day = doc.documentDate?.slice(0,10) || localDay(new Date(doc.createdAt));
-    const daily = doc.category === 'DAILY_REPORT' && doc.storeId === store.id && doc.documentDate;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    const daily = doc.category === 'DAILY_REPORT' && (!doc.storeId || doc.storeId === storeId);
     bucket(day)[daily ? 'daily' : 'other'].push(doc);
   }
-  const first = localDay(new Date(store.createdAt));
+  // Imported reports can predate store registration. Use the earliest known day.
+  const starts = [...byDay.keys()];
+  if (store?.createdAt && Number.isFinite(Date.parse(store.createdAt))) starts.push(localDay(new Date(store.createdAt)));
+  const first = starts.sort()[0];
+  const track = storeId && store?.active !== false && first;
   const today = localDay();
-  for (let t = Date.parse(today)-86400000; t >= Date.parse(first); t -= 86400000) {
+  for (let t = Date.parse(today)-86400000; track && t >= Date.parse(first); t -= 86400000) {
     const day = new Date(t).toISOString().slice(0,10);
     if (!date || date === day) bucket(day);
   }
-  return [...byDay.keys()].sort().reverse().slice(0,limit).map(day => {
+  return [...byDay.keys()].sort().reverse().filter(day => !date || day === date).map(day => {
     const {daily, other} = byDay.get(day);
     const weekday = new Date(day).toLocaleDateString('en-US',{weekday:'long',timeZone:'UTC'});
     const row = doc => `<div class="upload-row day-row ${doc ? 'complete' : 'missed'}" data-day="${day}">
@@ -390,22 +413,29 @@ function reportRows(docs, date = '', limit = Infinity) {
         <button class="row-action" aria-label="Download for ${fmt(day)}" data-download="${esc(idOf(doc))}">↓</button>` :
         `<button type="button" class="btn btn-small btn-primary" data-gap="${day}" aria-label="Upload for ${fmt(day)}">Upload</button>`}
       </div></div>`;
-    const report = daily.length ? daily.map(row).join('') : day >= first && day < today ? row(null) : '';
-    return report + other.map(fileRow).join('');
+    const matchDay = matches(storeName, storeName.replace(/\s+/g,'_'), day, fmt(day), weekday, 'Daily Shift Report');
+    const report = daily.length
+      ? daily.filter(d => matchDay || matches(d.originalName,d.title,'Uploaded')).map(row).join('')
+      : track && day >= first && day < today && (matchDay || matches('Missing', storeName.replace(/\s+/g,'_')+'_'+day)) ? row(null) : '';
+    return report + other.filter(d => matches(storeName,day,fmt(day),d.originalName,d.title)).map(fileRow).join('');
   }).join('');
 }
 
 document.addEventListener('click', event => {
   const day = event.target.closest('[data-gap]')?.dataset.gap;
-  if (!day || isAdmin()) return;
+  if (!day) return;
+  const adminStore = isAdmin() ? state.selectedStore : null;
+  if (isAdmin() && (!adminStore || !event.target.closest('#storeUploads'))) return;
   openModal('Daily Shift Report', `<label class="full-field">Report date
     <input readonly value="${fmt(day)}"></label>
     <label class="full-field">Report image
     <input type="file" name="file" accept="image/jpeg,image/png,image/webp" required></label>`, async data => {
     data.set('kind','DAILY_SHIFT_REPORT');
     data.set('documentDate',day);
+    if (adminStore) data.set('storeId',idOf(adminStore));
     await api('/api/documents', {method:'POST', body:data});
     await loadHome();
+    if (adminStore) await loadStoreDetail();
     if ($('#page-uploads').classList.contains('active')) await loadUploads();
     toast('Report uploaded for ' + fmt(day) + '.');
   }, 'Upload report');
@@ -437,12 +467,16 @@ function attachUploadForm(form, kind, errorId) {
     } finally { button.disabled = false; }
   });
 }
+let uploadRequest = 0;
 async function loadUploads() {
+  const request = ++uploadRequest;
   try {
-    const q = encodeURIComponent($('#uploadSearch').value || '');
+    const q = $('#uploadSearch').value || '';
     const date = $('#uploadDate').value;
-    const docs = await api(`/api/documents?q=${q}${date ? `&date=${date}` : ''}`);
-    $('#allUploads').innerHTML = (!isAdmin() && !q ? reportRows(docs, date) : docs.map(fileRow).join('')) ||
+    // Build the calendar from the full store history before filtering.
+    const docs = await api(isAdmin() ? `/api/documents?q=${encodeURIComponent(q)}${date ? `&date=${date}` : ''}` : '/api/documents');
+    if (request !== uploadRequest) return;
+    $('#allUploads').innerHTML = (!isAdmin() ? reportRows(docs, date, q) : docs.map(fileRow).join('')) ||
       '<div class="empty-state">No matching uploads.</div>';
   } catch (e) { toast(e.message, true); }
 }
@@ -541,14 +575,20 @@ document.addEventListener('click', event => {
 });
 
 async function restoreSession(user) {
-  if (!state.token) { showLogin(); return; }
+  if (!state.token && readSession('pw_signed_out')) { showLogin(); return; }
   $('#sessionView').classList.remove('hidden');
   $('#sessionActions').classList.add('hidden');
   $('#sessionStatus').textContent = 'Opening Paper Work…';
   try {
-    await enter(user || (await api('/api/auth/me')).user);
+    if (!user) {
+      const result = await api('/api/auth/me');
+      if (!state.token && result.token) saveSession(result.token);
+      if (!state.token) { showLogin(); return; }
+      user = result.user;
+    }
+    await enter(user);
   } catch (e) {
-    if (!state.token) return;
+    if ($('#sessionView').classList.contains('hidden')) return;
     $('#sessionStatus').textContent = 'Could not open your workspace. Please try again.';
     $('#sessionActions').classList.remove('hidden');
   }
