@@ -4,20 +4,26 @@
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 function readSession(key) {
-  try { return localStorage.getItem(key); } catch { return null; }
+  for (const storage of ['localStorage','sessionStorage']) {
+    try {
+      const value = window[storage].getItem(key);
+      if (value) return value;
+    } catch { /* Try the next available storage. */ }
+  }
+  return '';
 }
 function saveSession(token) {
   state.token = token;
-  try {
-    if (token) {
-      localStorage.setItem('pw_token',token);
-      localStorage.removeItem('pw_signed_out');
-    } else {
-      localStorage.removeItem('pw_token');
-      localStorage.setItem('pw_signed_out','1');
-    }
-  } catch { /* The server also supports restoring a valid session cookie. */ }
+  for (const storage of ['localStorage','sessionStorage']) {
+    try {
+      if (token) window[storage].setItem('pw_token', token);
+      else window[storage].removeItem('pw_token');
+    } catch { /* Storage may be unavailable in a restricted browser. */ }
+  }
 }
+window.addEventListener('storage', event => {
+  if (event.key === 'pw_token' && !event.newValue && state.token) logout(false);
+});
 const state = {
   token: readSession('pw_token') || '',
   user: null,
@@ -51,7 +57,15 @@ async function api(url, options = {}) {
     headers['Content-Type'] = 'application/json';
   }
   const token = state.token;
-  const response = await fetch(url, { cache:'no-store', ...options, headers });
+  const request = () => fetch(url, { cache:'no-store', ...options, headers });
+  let response = await request();
+  // Recheck read-only startup requests once on a transient server failure.
+  if (token && ['/api/auth/me','/api/stores'].includes(url) && !options.method &&
+      (response.status === 401 || response.status >= 500)) {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    if (token !== state.token) throw new Error('Session changed.');
+    response = await request();
+  }
   if (token !== state.token) throw new Error('Session changed.');
   if (response.status === 401 && (token || url === '/api/auth/me')) {
     if (!token) showLogin(); else logout(false);
@@ -75,7 +89,7 @@ function showApp() {
 }
 function logout(showMessage = true) {
   saveSession('');
-  fetch('/api/auth/logout',{method:'POST',keepalive:true}).catch(() => {});
+
   $('#uploadDate').value = '';
   $('#uploadSearch').value = '';
   state.user = null;
@@ -85,7 +99,7 @@ function logout(showMessage = true) {
   $('#modalBackdrop').classList.add('hidden');
   $('#homeUploads').replaceChildren();
   $('#allUploads').replaceChildren();
-  $('#todayLabel').textContent = 'Upload one report image for today.';
+
   $('#dailyUploadForm').classList.remove('hidden');
   for (const form of [$('#loginForm'), $('#dailyUploadForm'), $('#otherUploadForm')]) form.reset();
   showLogin();
@@ -132,6 +146,7 @@ async function enter(user) {
   $('#welcomeTitle').textContent = `Welcome, ${(user.name || 'User').split(' ')[0]}`;
   const stores = await api('/api/stores');
   state.stores = Array.isArray(stores) ? stores : [];
+  for (const input of $$('.upload-panel input[type=date]')) input.value = localDay();
   showApp();
   nav('home');
 }
@@ -164,10 +179,6 @@ async function loadHome() {
     if (!Array.isArray(docs)) throw new Error('Unable to load reports.');
     state.docs = docs;
     if (!isAdmin()) {
-      const done = docs.some(d => d.category === 'DAILY_REPORT' && d.storeId === state.user.storeId &&
-        d.documentDate?.slice(0,10) === localDay());
-      $('#todayLabel').textContent = 'Today · ' + fmt(localDay()) + (done ? ' · Uploaded' : ' · One image required');
-      $('#dailyUploadForm').classList.toggle('hidden', done);
       $('#homeUploads').innerHTML = reportRows(docs) || '<div class="empty-state">No uploads yet.</div>';
     } else {
       $('#homeUploads').innerHTML = docs.slice(0,10).map(fileRow).join('') || '<div class="empty-state">No uploads yet.</div>';
@@ -451,7 +462,7 @@ function attachUploadForm(form, kind, errorId) {
     const data = new FormData();
     data.append('file', file);
     data.append('kind', kind);
-    data.append('documentDate', localDay());
+    data.append('documentDate', form.elements.documentDate.value);
     const button = form.querySelector('button');
     const error = $('#' + errorId);
     button.disabled = true;
@@ -459,6 +470,7 @@ function attachUploadForm(form, kind, errorId) {
     try {
       await api('/api/documents', { method:'POST', body:data });
       form.reset();
+      form.elements.documentDate.value = localDay();
       toast(kind === 'DAILY_SHIFT_REPORT' ? 'Daily Shift Report uploaded.' : 'Other file uploaded.');
       await loadHome();
     } catch (e) {
@@ -544,6 +556,17 @@ on('#connectDrive','click',async () => {
     window.location.href = result.url;
   } catch (e) { toast(e.message,true); }
 });
+on('#organizeDrive','click',async () => {
+  const button = $('#organizeDrive');
+  if (!confirm('Organize existing Paper Work files in Google Drive? This moves files into folders but does not change their contents.')) return;
+  button.disabled = true;
+  try {
+    const result = await api('/api/admin/drive/organize-existing', { method:'POST' });
+    const detail = `Moved ${result.movedDocuments} uploaded files and ${result.movedWorkbooks} workbooks. ${result.skipped} skipped.`;
+    toast(result.errors?.length ? `${detail} ${result.errors.length} items need attention.` : `${detail} Google Drive is organized.`, !!result.errors?.length);
+  } catch (e) { toast(e.message,true); }
+  finally { button.disabled = false; }
+});
 attachUploadForm($('#dailyUploadForm'),'DAILY_SHIFT_REPORT','dailyError');
 attachUploadForm($('#otherUploadForm'),'OTHER_FILE','otherError');
 
@@ -575,16 +598,16 @@ document.addEventListener('click', event => {
 });
 
 async function restoreSession(user) {
-  if (!state.token && readSession('pw_signed_out')) { showLogin(); return; }
+  if (!state.token) { showLogin(); return; }
   $('#sessionView').classList.remove('hidden');
   $('#sessionActions').classList.add('hidden');
   $('#sessionStatus').textContent = 'Opening Paper Work…';
   try {
     if (!user) {
       const result = await api('/api/auth/me');
-      if (!state.token && result.token) saveSession(result.token);
+
       if (!state.token) { showLogin(); return; }
-      user = result.user;
+      user = result.user || result;
     }
     await enter(user);
   } catch (e) {

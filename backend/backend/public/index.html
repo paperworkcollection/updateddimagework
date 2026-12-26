@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#111">
-  <title>Paper Work</title>
-  <link rel="stylesheet" href="/styles.css?v=20261226-4">
-  <script src="/app.js?v=20261226-4" defer></script>
+  <title>Paper Work · Daily V5</title>
+  <link rel="stylesheet" href="/styles.css?v=daily-v5">
+  <script src="/app.js?v=daily-v5" defer></script>
 </head>
 <body>
   <div id="sessionView" role="status">
@@ -48,7 +48,7 @@
         <button class="nav-item" data-page="stores" data-admin type="button">▣ &nbsp;Stores</button>
         <button class="nav-item" data-page="uploads" type="button">▤ &nbsp;My uploads</button>
       </nav>
-      <div class="sidebar-bottom"><div class="side-version">PAPER WORK · STORE ARCHIVE</div></div>
+      <div class="sidebar-bottom"><div class="side-version">PAPER WORK · DAILY V5</div></div>
     </aside>
 
     <main class="main-area">
@@ -67,11 +67,11 @@
           <div class="page-heading"><div><div class="eyebrow">YOUR WORKSPACE</div><h1 id="welcomeTitle">Welcome</h1><p id="homeSubtitle">Upload and view your store's daily reports.</p></div></div>
 
           <div id="managerPanel" class="panel upload-panel">
-            <div><span class="eyebrow">REQUIRED DAILY SUBMISSION</span><h2>Daily Shift Report</h2><p><span id="todayLabel">Upload one report image for today.</span></p></div>
-            <form id="dailyUploadForm"><input type="file" name="file" accept="image/jpeg,image/png,image/webp" required><button class="btn btn-primary" type="submit">Upload Daily Shift Report</button><div class="form-error" id="dailyError"></div></form>
+            <div><span class="eyebrow">DAILY SHIFT REPORT</span><h2>Daily Shift Report</h2><p>Select the report date and upload one or more images. Multiple images are allowed for the same date.</p></div>
+            <form id="dailyUploadForm"><label class="upload-date-label" for="dailyDocumentDate">Report date</label><input id="dailyDocumentDate" name="documentDate" type="date" required><input type="file" name="file" accept="image/jpeg,image/png,image/webp" required><button class="btn btn-primary" type="submit">Upload Daily Shift Report</button><div class="form-error" id="dailyError"></div></form>
             <div class="upload-divider"></div>
-            <div><span class="eyebrow">OPTIONAL</span><h2>Other Files</h2><p>Upload additional documents or images whenever needed.</p></div>
-            <form id="otherUploadForm"><input type="file" name="file" accept="image/*,.pdf,.xlsx,.xls,.doc,.docx" required><button class="btn btn-secondary" type="submit">Upload Other File</button><div class="form-error" id="otherError"></div></form>
+            <div><span class="eyebrow">OPTIONAL</span><h2>Other Files</h2><p>Select the date associated with the file and upload additional documents or images whenever needed.</p></div>
+            <form id="otherUploadForm"><label class="upload-date-label" for="otherDocumentDate">File date</label><input id="otherDocumentDate" name="documentDate" type="date" required><input type="file" name="file" accept="image/*,.pdf,.xlsx,.xls,.doc,.docx" required><button class="btn btn-secondary" type="submit">Upload Other File</button><div class="form-error" id="otherError"></div></form>
           </div>
 
           <div id="adminHome" class="hidden">
@@ -80,7 +80,7 @@
               <article class="stat-card"><div class="stat-top"><span>Total stores</span></div><div class="stat-value" id="adminStoreCount">0</div></article>
               <article class="stat-card"><div class="stat-top"><span>Uploaded files</span></div><div class="stat-value" id="adminFileCount">0</div></article>
             </div>
-            <div class="panel drive-panel"><div><strong>Google Drive</strong><p id="driveStatus">Checking connection…</p></div><div class="action-group"><button class="btn btn-secondary" id="createManager" type="button">Create store login</button><button class="btn btn-primary" id="connectDrive" type="button">Connect Google Drive</button></div></div>
+            <div class="panel drive-panel"><div><strong>Google Drive</strong><p id="driveStatus">Checking connection…</p></div><div class="action-group"><button class="btn btn-secondary" id="createManager" type="button">Create store login</button><button class="btn btn-secondary" id="organizeDrive" type="button">Organize Drive files</button><button class="btn btn-primary" id="connectDrive" type="button">Connect Google Drive</button></div></div>
             <p class="field-hint">Monthly workbooks are created in your connected Google Drive.</p>
             <div class="section-row"><div><h2>Admin user management</h2><p>Edit accounts, deactivate access, or remove users.</p></div></div>
             <div id="adminUsers" class="upload-list panel"><div class="empty-state">Loading users…</div></div>
