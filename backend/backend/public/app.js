@@ -16,7 +16,10 @@ function saveSession(token) {
   state.token = token;
   for (const storage of ['localStorage','sessionStorage']) {
     try {
-      if (token) window[storage].setItem('pw_token', token);
+      if (token) {
+        window[storage].setItem('pw_token', token);
+        window[storage].removeItem('pw_signed_out');
+      }
       else window[storage].removeItem('pw_token');
     } catch { /* Storage may be unavailable in a restricted browser. */ }
   }
@@ -88,6 +91,16 @@ function showApp() {
   $('#appView')?.classList.remove('hidden');
 }
 function logout(showMessage = true) {
+  if (showMessage) {
+    // An offline sign-out must also prevent cookie restoration on this device.
+    for (const storage of ['localStorage','sessionStorage']) {
+      try { window[storage].setItem('pw_signed_out','1'); } catch {}
+    }
+    fetch('/api/auth/logout', {method:'POST', keepalive:true}).catch(() => {});
+  }
+  try { sessionStorage.removeItem('pw_page'); } catch {}
+  $('#recentReports').replaceChildren();
+  $('#reportSummary').textContent = 'Loading reports…';
   saveSession('');
 
   $('#uploadDate').value = '';
@@ -117,8 +130,28 @@ function toggleMobileMenu() {
   $('#sidebarToggle')?.setAttribute('aria-expanded', String(open));
 }
 
+function restorePage() {
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem('pw_page')); } catch {}
+  if (!saved || saved.user !== state.user.id) return 'home';
+  if (saved.page === 'uploads') return 'uploads';
+  if (!isAdmin()) return 'home';
+  if (saved.page === 'stores') return 'stores';
+  if (saved.page === 'store-detail') {
+    state.selectedStore = state.stores.find(store => idOf(store) === saved.store);
+    if (state.selectedStore) return 'store-detail';
+  }
+  return 'home';
+}
+
 function nav(page) {
+  if (!state.user) return;
   if (!isAdmin() && ['stores','store-detail'].includes(page)) page = 'home';
+  try {
+    sessionStorage.setItem('pw_page', JSON.stringify({
+      user:state.user.id, page, store:idOf(state.selectedStore)
+    }));
+  } catch { /* Navigation still works without tab storage. */ }
   $$('.page').forEach(el => el.classList.toggle('active', el.id === `page-${page}`));
   $$('.nav-item,.mobile-nav-item').forEach(el => {
     el.classList.toggle('active', el.dataset.page === (page === 'store-detail' ? 'stores' : page));
@@ -139,16 +172,17 @@ async function enter(user) {
   $('#userRole').textContent = isAdmin() ? 'Super Admin' : 'Store Manager';
   $('#userAvatar').textContent = (user.name || 'U').charAt(0).toUpperCase();
   $$('[data-admin],.admin-only').forEach(el => el.classList.toggle('hidden', !isAdmin()));
+  $('#reportPanel').classList.toggle('hidden', isAdmin());
   $('#managerPanel').classList.toggle('hidden', isAdmin());
   $('#adminHome').classList.toggle('hidden', !isAdmin());
-  $('#recentHeading').textContent = isAdmin() ? 'Recent store uploads' : 'Daily reports and files';
+  $('#recentHeading').textContent = isAdmin() ? 'Recent store uploads' : 'Other files';
   $('#recentHeading + p').textContent = isAdmin() ? 'Dates are shown beside each upload.' : 'Newest dates first';
   $('#welcomeTitle').textContent = `Welcome, ${(user.name || 'User').split(' ')[0]}`;
   const stores = await api('/api/stores');
   state.stores = Array.isArray(stores) ? stores : [];
   for (const input of $$('.upload-panel input[type=date]')) input.value = localDay();
+  nav(restorePage());
   showApp();
-  nav('home');
 }
 
 async function login(email, password) {
@@ -173,13 +207,24 @@ function fileRow(doc) {
   </div>`;
 }
 
+let homeRequest = 0;
 async function loadHome() {
+  const request = ++homeRequest;
   try {
     const docs = await api('/api/documents');
+    if (request !== homeRequest) return;
     if (!Array.isArray(docs)) throw new Error('Unable to load reports.');
     state.docs = docs;
     if (!isAdmin()) {
-      $('#homeUploads').innerHTML = reportRows(docs) || '<div class="empty-state">No uploads yet.</div>';
+      const store = state.stores.find(s => idOf(s) === state.user.storeId);
+      const recent = { missed:0, limit:4 };
+      $('#recentReports').innerHTML = reportRows(docs, '', '', store, recent) ||
+        '<div class="empty-state">No active report dates.</div>';
+      $('#reportSummary').textContent = recent.missed
+        ? `${recent.missed} missed ${recent.missed === 1 ? 'day' : 'days'} · Upload anytime`
+        : 'No missed days';
+      $('#homeUploads').innerHTML = docs.filter(d => d.category !== 'DAILY_REPORT')
+        .slice(0,10).map(fileRow).join('') || '<div class="empty-state">No other files yet.</div>';
     } else {
       $('#homeUploads').innerHTML = docs.slice(0,10).map(fileRow).join('') || '<div class="empty-state">No uploads yet.</div>';
       $('#adminStoreCount').textContent = state.stores.length;
@@ -191,7 +236,11 @@ async function loadHome() {
       $('#connectDrive').textContent = drive.connected ? 'Reconnect Google Drive' : 'Connect Google Drive';
       await loadUsers();
     }
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    if (request !== homeRequest) return;
+    if (!isAdmin()) $('#reportSummary').textContent = 'Could not refresh reports. Tap Home to retry.';
+    toast(e.message, true);
+  }
 }
 
 // Store directory and store detail
@@ -387,7 +436,29 @@ function localDay(date = new Date()) {
     String(date.getDate()).padStart(2,'0')].join('-');
 }
 
-function reportRows(docs, date = '', search = '', store = state.stores.find(s => idOf(s) === state.user.storeId)) {
+// Android may suspend timers while the WebView is in the background.
+let calendarDay = localDay();
+function checkCalendarDay() {
+  const today = localDay();
+  if (today === calendarDay || document.hidden) return;
+  const previous = calendarDay;
+  calendarDay = today;
+  if (!state.user || isAdmin() || $('#appView').classList.contains('hidden')) return;
+  for (const form of [$('#dailyUploadForm'), $('#otherUploadForm')]) {
+    const input = form.elements.documentDate;
+    if (input.value === previous && !form.elements.file.files.length) input.value = today;
+  }
+  if ($('#page-home').classList.contains('active')) loadHome();
+  if ($('#page-uploads').classList.contains('active')) loadUploads();
+}
+document.addEventListener('visibilitychange', checkCalendarDay);
+window.setInterval(checkCalendarDay, 30000);
+
+function reportDate(day, options = {day:'numeric', month:'short', year:'numeric'}) {
+  return new Date(day).toLocaleDateString('en-GB', {...options, timeZone:'UTC'});
+}
+
+function reportRows(docs, date = '', search = '', store = state.stores.find(s => idOf(s) === state.user.storeId), recent = null) {
   const storeId = idOf(store) || state.user.storeId;
   const storeName = store?.name || docs[0]?.store?.name || '';
   const query = search.trim().toLowerCase();
@@ -406,28 +477,36 @@ function reportRows(docs, date = '', search = '', store = state.stores.find(s =>
   // Imported reports can predate store registration. Use the earliest known day.
   const starts = [...byDay.keys()];
   if (store?.createdAt && Number.isFinite(Date.parse(store.createdAt))) starts.push(localDay(new Date(store.createdAt)));
-  const first = starts.sort()[0];
-  const track = storeId && store?.active !== false && first;
   const today = localDay();
+  const first = starts.sort()[0] || today;
+  const track = storeId && store?.active !== false && first;
+  if (track && !isAdmin()) bucket(today);
   for (let t = Date.parse(today)-86400000; track && t >= Date.parse(first); t -= 86400000) {
     const day = new Date(t).toISOString().slice(0,10);
+    if (recent && !byDay.get(day)?.daily.length) recent.missed++;
     if (!date || date === day) bucket(day);
   }
-  return [...byDay.keys()].sort().reverse().filter(day => !date || day === date).map(day => {
+  let days = [...byDay.keys()].sort().reverse().filter(day => !date || day === date);
+  if (recent) days = days.filter(day => day <= today).slice(0, recent.limit);
+  return days.map(day => {
     const {daily, other} = byDay.get(day);
     const weekday = new Date(day).toLocaleDateString('en-US',{weekday:'long',timeZone:'UTC'});
-    const row = doc => `<div class="upload-row day-row ${doc ? 'complete' : 'missed'}" data-day="${day}">
-      <div class="file-info"><strong>${fmt(day)}</strong><span>${weekday}</span></div>
-      <span class="day-status">${doc ? 'Uploaded' : 'Missing'}</span>
+    const due = day === today && !isAdmin();
+    const status = daily.length ? 'Uploaded' : due ? 'Due today' : 'Missed';
+    const label = reportDate(day);
+    const row = doc => `<div class="upload-row day-row ${doc ? 'complete' : due ? 'due' : 'missed'}" data-day="${day}">
+      <div class="file-info"><strong>${label}</strong><span>${due ? 'Today' : weekday}</span></div>
+      <span class="day-status">${status}</span>
       <div class="day-actions">${doc ?
         `<button class="row-action" data-preview="${esc(idOf(doc))}">View</button>
-        <button class="row-action" aria-label="Download for ${fmt(day)}" data-download="${esc(idOf(doc))}">↓</button>` :
-        `<button type="button" class="btn btn-small btn-primary" data-gap="${day}" aria-label="Upload for ${fmt(day)}">Upload</button>`}
+        ${recent ? '' : `<button class="row-action" aria-label="Download for ${label}" data-download="${esc(idOf(doc))}">↓</button>`}` :
+        `<button type="button" class="btn btn-small btn-primary" data-gap="${day}" aria-label="Upload for ${label}">Upload</button>`}
       </div></div>`;
-    const matchDay = matches(storeName, storeName.replace(/\s+/g,'_'), day, fmt(day), weekday, 'Daily Shift Report');
+    const matchDay = matches(storeName, storeName.replace(/\s+/g,'_'), day, label, fmt(day), weekday, 'Daily Shift Report');
     const report = daily.length
-      ? daily.filter(d => matchDay || matches(d.originalName,d.title,'Uploaded')).map(row).join('')
-      : track && day >= first && day < today && (matchDay || matches('Missing', storeName.replace(/\s+/g,'_')+'_'+day)) ? row(null) : '';
+      ? daily.filter(d => matchDay || matches(d.originalName,d.title,status)).map(row).join('')
+      : track && day >= first && (day < today || due) && (matchDay || matches(status, due ? '' : 'Missing')) ? row(null) : '';
+    if (recent) return report;
     return report + other.filter(d => matches(storeName,day,fmt(day),d.originalName,d.title)).map(fileRow).join('');
   }).join('');
 }
@@ -437,8 +516,12 @@ document.addEventListener('click', event => {
   if (!day) return;
   const adminStore = isAdmin() ? state.selectedStore : null;
   if (isAdmin() && (!adminStore || !event.target.closest('#storeUploads'))) return;
-  openModal('Daily Shift Report', `<label class="full-field">Report date
-    <input readonly value="${fmt(day)}"></label>
+  const late = day < localDay();
+  const shortDate = reportDate(day, {day:'numeric', month:'short'});
+  openModal(late ? 'Upload missed report' : 'Daily Shift Report', `
+    ${late ? '<p class="report-note">The report will be saved under the missed date.</p>' : ''}
+    <label class="full-field">Report date
+    <input readonly value="${reportDate(day, {weekday:'long', day:'numeric', month:'short', year:'numeric'})}"></label>
     <label class="full-field">Report image
     <input type="file" name="file" accept="image/jpeg,image/png,image/webp" required></label>`, async data => {
     data.set('kind','DAILY_SHIFT_REPORT');
@@ -448,8 +531,8 @@ document.addEventListener('click', event => {
     await loadHome();
     if (adminStore) await loadStoreDetail();
     if ($('#page-uploads').classList.contains('active')) await loadUploads();
-    toast('Report uploaded for ' + fmt(day) + '.');
-  }, 'Upload report');
+    toast(reportDate(day) + ' · Uploaded ✓');
+  }, 'Upload for ' + shortDate);
 });
 
 // Uploads
@@ -537,6 +620,11 @@ on('#loginForm','submit',async e => {
 on('#logoutBtn','click',() => logout());
 $$('.nav-item,.mobile-nav-item').forEach(button => button.addEventListener('click', () => nav(button.dataset.page)));
 on('#sidebarToggle','click',toggleMobileMenu);
+on('#allDates','click', () => {
+  $('#uploadDate').value = '';
+  $('#uploadSearch').value = '';
+  nav('uploads');
+});
 on('#openStoresHome','click',() => nav('stores'));
 on('#sidebarBackdrop','click',closeMobileMenu);
 $$('[data-go]').forEach(button => button.addEventListener('click',() => nav(button.dataset.go)));
@@ -598,14 +686,15 @@ document.addEventListener('click', event => {
 });
 
 async function restoreSession(user) {
-  if (!state.token) { showLogin(); return; }
+  if (!state.token && readSession('pw_signed_out')) { showLogin(); return; }
   $('#sessionView').classList.remove('hidden');
   $('#sessionActions').classList.add('hidden');
-  $('#sessionStatus').textContent = 'Opening Paper Work…';
+  $('#sessionStatus').textContent = 'Restoring your workspace…';
   try {
     if (!user) {
       const result = await api('/api/auth/me');
 
+      if (!state.token && result.token) saveSession(result.token);
       if (!state.token) { showLogin(); return; }
       user = result.user || result;
     }
