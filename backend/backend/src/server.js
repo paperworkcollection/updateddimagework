@@ -17,7 +17,18 @@ const app=express(), port=Number(process.env.PORT||4000);
 const uploadDir=path.resolve(process.env.UPLOAD_DIR||"./private-uploads"); fs.mkdirSync(uploadDir,{recursive:true});
 app.use(helmet({crossOriginResourcePolicy:{policy:"cross-origin"}}));
 app.use(cors({origin:process.env.CORS_ORIGIN?.split(",")||true})); app.use(express.json({limit:"2mb"}));
-app.use(express.static(path.resolve("./public")));
+app.use(express.static(path.resolve("./public"), {cacheControl:false, setHeaders(res) {
+  res.set("Cache-Control","no-cache, must-revalidate");
+}}));
+app.use("/api", (_req,res,next) => { res.set("Cache-Control","no-store"); next(); });
+const sessionOptions = req => ({
+  httpOnly:true, sameSite:"strict", path:"/api/auth/me",
+  secure:req.secure || req.get("x-forwarded-proto")==="https" || process.env.NODE_ENV==="production"
+});
+app.post("/api/auth/logout",(req,res) => {
+  res.clearCookie("pw_resume",sessionOptions(req));
+  res.sendStatus(204);
+});
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:25*1024*1024},fileFilter:(_r,f,cb)=>cb(null,/^(image\/(jpeg|png|webp)|application\/pdf|application\/vnd\.openxmlformats-officedocument\.(spreadsheetml\.sheet|wordprocessingml\.document)|application\/msword|application\/vnd\.ms-excel)$/.test(f.mimetype))});
 const uploadOne=(req,res,next)=>upload.single("file")(req,res,e=>e?res.status(400).json({error:e.message||"Upload failed"}):next());
 const signToken=u=>jwt.sign({sub:u.id,role:u.role},process.env.JWT_SECRET,{expiresIn:"12h"});
@@ -27,9 +38,11 @@ const dateOnly=d=>new Date(`${String(d).slice(0,10)}T00:00:00.000Z`);
 const dateString=d=>new Date(d||Date.now()).toISOString().slice(0,10);
 const storeScope=(u,id)=>u.role==="SUPER_ADMIN"?(id||undefined):(u.storeId||"__none__");
 app.get("/api/health",(_q,s)=>s.json({status:"ok",service:"Paper Work"}));
-app.post("/api/auth/login",async(req,res)=>{const {email,password}=req.body||{};const u=await prisma.user.findUnique({where:{email:String(email||"").toLowerCase().trim()}});if(!u||!u.active||!(await bcrypt.compare(String(password||""),u.passwordHash)))return res.status(401).json({error:"Invalid login credentials"});res.json({token:signToken(u),user:cleanUser(u)});});
+app.post("/api/auth/login",async(req,res)=>{const {email,password}=req.body||{};const u=await prisma.user.findUnique({where:{email:String(email||"").toLowerCase().trim()}});if(!u||!u.active||!(await bcrypt.compare(String(password||""),u.passwordHash)))return res.status(401).json({error:"Invalid login credentials"});const token=signToken(u);
+res.cookie("pw_resume",token,{...sessionOptions(req),maxAge:12*60*60*1000});
+res.json({token,user:cleanUser(u)});});
 app.use("/api",(req,res,next)=>req.path==="/drive/callback"?next():authenticate(req,res,next));
-app.get("/api/auth/me",(req,res)=>res.json({user:req.user}));
+app.get("/api/auth/me",(req,res)=>res.json({user:req.user,token:req.resumeToken}));
 app.get("/api/stores",async(req,res)=>{const where=req.user.role==="SUPER_ADMIN"?{}:{id:req.user.storeId||"__none__"};const stores=await prisma.store.findMany({where,include:{_count:{select:{documents:true}}},orderBy:{name:"asc"}});res.json(stores);});
 app.post("/api/stores",requireAdmin,async(req,res)=>{
  const name=String(req.body?.name||"").trim();
