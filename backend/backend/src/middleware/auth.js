@@ -5,7 +5,12 @@ export async function authenticate(req, res, next) {
   let payload;
   try {
     const header = req.headers.authorization || "";
-    const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+    let token = header.startsWith("Bearer ") ? header.slice(7) : null;
+    // Restore only on this endpoint. All other APIs still require a bearer token.
+    if (!token && req.method === "GET" && req.path === "/auth/me") {
+      token = (req.headers.cookie || "").match(/(?:^|;\s*)pw_resume=([^;]+)/)?.[1];
+      req.resumeToken = token;
+    }
     if (!token) return res.status(401).json({ error: "Authentication required" });
 
     payload = jwt.verify(token, process.env.JWT_SECRET);
