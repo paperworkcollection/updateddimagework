@@ -4,21 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#111">
-  <title>Paper Work · Daily V5</title>
-  <style>.hidden { display:none !important }</style>
-  <link rel="stylesheet" href="/styles.css?v=reports-v6">
-  <script src="/app.js?v=reports-v6" defer></script>
+  <title>Paper Work · Daily V6</title>
+  <link rel="stylesheet" href="/styles.css?v=daily-v6">
+  <script src="/app.js?v=daily-v6" defer></script>
 </head>
 <body>
   <div id="sessionView" role="status">
-    <img src="/paper-work-logo.png" alt="">
-    <h2>Paper Work</h2>
-    <span id="sessionStatus">Restoring your workspace…</span>
+    <strong id="sessionStatus">Opening Paper Work…</strong>
     <div id="sessionActions" class="hidden">
       <button id="retrySession" class="btn btn-primary">Retry</button>
       <button id="exitSession" class="btn btn-secondary">Sign out</button>
     </div>
-    <div class="session-progress" aria-hidden="true"></div>
   </div>
   <div id="loginView" class="login-shell hidden">
     <section class="login-art">
@@ -52,7 +48,7 @@
         <button class="nav-item" data-page="stores" data-admin type="button">▣ &nbsp;Stores</button>
         <button class="nav-item" data-page="uploads" type="button">▤ &nbsp;My uploads</button>
       </nav>
-      <div class="sidebar-bottom"><div class="side-version">PAPER WORK · DAILY V5</div></div>
+      <div class="sidebar-bottom"><div class="side-version">PAPER WORK · DAILY V6</div></div>
     </aside>
 
     <main class="main-area">
@@ -70,15 +66,8 @@
         <section id="page-home" class="page active">
           <div class="page-heading"><div><div class="eyebrow">YOUR WORKSPACE</div><h1 id="welcomeTitle">Welcome</h1><p id="homeSubtitle">Upload and view your store's daily reports.</p></div></div>
 
-          <div id="reportPanel" class="panel recent-reports hidden">
-            <span class="eyebrow">DAILY SHIFT REPORT</span>
-            <h2>Recent reports</h2>
-            <p id="reportSummary" aria-live="polite">Loading reports…</p>
-            <div id="recentReports"></div>
-            <button class="text-btn" id="allDates" type="button">View all dates →</button>
-          </div>
           <div id="managerPanel" class="panel upload-panel">
-            <div><span class="eyebrow">DAILY SHIFT REPORT</span><h2>Daily Shift Report</h2><p>Select the report date and upload one image per day.</p></div>
+            <div><span class="eyebrow">DAILY SHIFT REPORT</span><h2>Daily Shift Report</h2><p>Select the report date and upload your daily report image.</p></div>
             <form id="dailyUploadForm"><label class="upload-date-label" for="dailyDocumentDate">Report date</label><input id="dailyDocumentDate" name="documentDate" type="date" required><input type="file" name="file" accept="image/jpeg,image/png,image/webp" required><button class="btn btn-primary" type="submit">Upload Daily Shift Report</button><div class="form-error" id="dailyError"></div></form>
             <div class="upload-divider"></div>
             <div><span class="eyebrow">OPTIONAL</span><h2>Other Files</h2><p>Select the date associated with the file and upload additional documents or images whenever needed.</p></div>
@@ -99,6 +88,13 @@
 
           <div class="section-row"><div><h2 id="recentHeading">My uploaded images and files</h2><p>Dates are shown beside each upload.</p></div><button class="text-btn" data-go="uploads" type="button">View all →</button></div>
           <div id="homeUploads" class="upload-list panel"></div>
+          <section id="recentReports" class="panel upload-list hidden" aria-labelledby="recentTitle">
+            <span class="eyebrow">DAILY SHIFT REPORT</span>
+            <h2 id="recentTitle">Recent reports</h2>
+            <p id="reportSummary"></p>
+            <div id="reportDays"></div>
+            <button class="text-btn" data-go="uploads" type="button">View all dates →</button>
+          </section>
         </section>
 
         <section id="page-stores" class="page admin-only">
