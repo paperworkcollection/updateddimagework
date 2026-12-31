@@ -128,7 +128,19 @@ function nav(page) {
   closeMobileMenu();
   const crumb = $('#crumb');
   if (crumb) crumb.textContent = page === 'store-detail' ? 'Store details' : page[0].toUpperCase() + page.slice(1);
-  if (page === 'home') loadHome();
+  if (page === 'home') {
+    if (!isAdmin()) {
+      // Keep both upload forms first and the report history below Other files.
+      const heading = $('#page-home .page-heading');
+      const forms = $('#managerPanel');
+      const files = $('#homeUploads');
+      const reports = $('#recentReports');
+      if (heading.nextElementSibling !== forms) heading.after(forms);
+      if (files.nextElementSibling !== reports) files.after(reports);
+      window.scrollTo(0, 0);
+    }
+    loadHome();
+  }
   if (page === 'stores') loadStores();
   if (page === 'uploads') loadUploads();
   if (page === 'store-detail') loadStoreDetail().catch(e => toast(e.message, true));
